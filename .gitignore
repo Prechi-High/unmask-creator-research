@@ -1,0 +1,7 @@
+__pycache__/
+*.pyc
+data/
+inputs/seeds.csv
+*.db
+*.sqlite
+*.sqlite3
