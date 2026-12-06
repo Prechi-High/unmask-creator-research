@@ -5,3 +5,5 @@ instaloader>=4.14,<5
 scrapling>=0.3,<1
 TikTokApi>=7,<8
 pyktok>=0.0.1
+
+fastapi>=0.129,<1
