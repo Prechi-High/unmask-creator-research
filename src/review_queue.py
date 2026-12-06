@@ -18,7 +18,7 @@ def export_review_queue(db, path: Path) -> int:
             JOIN (SELECT creator_id, MAX(id) AS id FROM qualification_results GROUP BY creator_id) x
               ON x.id=q.id
         ), eligible AS (
-            SELECT c.platform, c.handle, c.followers, c.nickname, c.bio, c.external_link,
+            SELECT c.platform, c.handle, c.origin, c.followers, c.nickname, c.bio, c.external_link,
                    q.classification, q.total_score, q.reason, q.nigeria_signals, q.content_signals,
                    e.contact_value AS email, e.normalized_value AS normalized_email,
                    COALESCE(q.human_review_status, 'pending') AS review, c.id AS creator_id
@@ -34,7 +34,7 @@ def export_review_queue(db, path: Path) -> int:
                    ) AS email_rank
             FROM eligible
         )
-        SELECT platform, handle, followers, nickname, bio, external_link,
+        SELECT platform, handle, origin, followers, nickname, bio, external_link,
                classification, total_score, reason, nigeria_signals, content_signals, email, review
         FROM deduped
         WHERE email_rank=1
@@ -47,6 +47,7 @@ def export_review_queue(db, path: Path) -> int:
     with path.open("w", newline="", encoding="utf-8") as f:
         writer = csv.writer(f)
         writer.writerow([
+            "handle", "platform", "class", "reason", "contact", "origin", "approved",
             "Platform", "Handle", "Followers", "Nickname", "Email", "Profile URL",
             "Class", "Score", "Reason", "Nigeria Signals", "Content Signals", "Review"
         ])
@@ -56,6 +57,8 @@ def export_review_queue(db, path: Path) -> int:
                 else f"https://www.instagram.com/{r['handle']}/"
             )
             writer.writerow([
+                r["handle"], r["platform"], r["classification"], r["reason"],
+                r["email"], r["origin"], "",
                 r["platform"], r["handle"], r["followers"], r["nickname"], r["email"],
                 profile_url, r["classification"], r["total_score"], r["reason"],
                 r["nigeria_signals"], r["content_signals"], r["review"]

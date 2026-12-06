@@ -11,6 +11,7 @@ from __future__ import annotations
 import csv
 import re
 import time
+import logging
 from pathlib import Path
 from urllib.parse import quote, urlparse
 
@@ -18,6 +19,10 @@ import requests
 from bs4 import BeautifulSoup
 
 UA = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/131 Safari/537.36"
+LOGGER = logging.getLogger("unmask_creator_research.discovery")
+CACHE_DIR = Path("data/cache/search")
+CACHE_TTL_SECONDS = 86400
+
 
 # Multiple narrow searches are used instead of repeatedly running one query.
 # This gives the batch runner a real way to grow the candidate pool.
@@ -46,22 +51,39 @@ DEFAULT_QUERIES = [
 
 
 def _search_ddg(query: str, max_results: int = 20, offset: int = 0) -> list[str]:
-    """Fetch a public DuckDuckGo HTML result page.
-
-    ``offset`` is supported so repeated batch rounds can request another result
-    page instead of hammering the same first page.
-    """
+    """Fetch a public DuckDuckGo HTML result page with cache and instrumentation."""
     url = "https://html.duckduckgo.com/html/?q=" + quote(query)
     if offset:
         url += f"&s={offset}"
-    r = requests.get(url, headers={"User-Agent": UA}, timeout=20)
-    r.raise_for_status()
+    CACHE_DIR.mkdir(parents=True, exist_ok=True)
+    import hashlib, json, time as _time
+    key = hashlib.sha256(url.encode()).hexdigest()
+    cache = CACHE_DIR / f"{key}.json"
+    if cache.exists() and _time.time() - cache.stat().st_mtime < CACHE_TTL_SECONDS:
+        payload = json.loads(cache.read_text(encoding="utf-8"))
+        LOGGER.info("request term=%r url=%s status=CACHE size=%d raw_results=%d parsed_results=%d", query, url, payload.get("size", 0), payload.get("raw_count", 0), len(payload.get("urls", [])))
+        return payload.get("urls", [])[:max_results]
+    try:
+        r = requests.get(url, headers={"User-Agent": UA}, timeout=20)
+        size = len(r.content)
+        LOGGER.info("request term=%r url=%s status=%s size=%d", query, url, r.status_code, size)
+        r.raise_for_status()
+    except requests.RequestException as exc:
+        LOGGER.error("request term=%r url=%s exception=%s:%s", query, url, type(exc).__name__, exc)
+        raise
     soup = BeautifulSoup(r.text, "html.parser")
+    anchors = soup.select("a.result__a")
     urls: list[str] = []
-    for a in soup.select("a.result__a")[:max_results]:
+    for a in anchors[:max_results]:
         href = a.get("href") or ""
         if href:
             urls.append(href)
+        else:
+            LOGGER.warning("drop term=%r reason=missing_href", query)
+    LOGGER.info("results term=%r raw_results=%d parsed_results=%d", query, len(anchors), len(urls))
+    if not anchors or ("result" not in r.text.lower() and size < 5000):
+        LOGGER.warning("unexpected_response term=%r body_preview=%r", query, r.text[:500])
+    cache.write_text(json.dumps({"url": url, "size": size, "raw_count": len(anchors), "urls": urls}), encoding="utf-8")
     return urls
 
 
@@ -114,9 +136,13 @@ def discover(
         for url in urls:
             item = _profile_from_url(url)
             if not item:
+                LOGGER.info("drop term=%r url=%s reason=not_public_profile_url", query, url)
                 continue
             platform, handle = item
             key = (platform, handle.lower())
+            if key in candidates:
+                LOGGER.info("drop term=%r url=%s reason=duplicate_profile key=%s", query, url, key)
+                continue
             candidates[key] = {
                 "platform": platform,
                 "handle": handle,

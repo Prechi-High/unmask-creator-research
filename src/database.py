@@ -28,6 +28,7 @@ CREATE TABLE IF NOT EXISTS creators (
     first_discovered_at TEXT NOT NULL,
     last_fetched_at TEXT,
     raw_profile_path TEXT,
+    origin TEXT NOT NULL DEFAULT 'search',
     UNIQUE(platform, handle_normalized)
 );
 
@@ -134,7 +135,8 @@ def normalize_handle(handle: str) -> str:
     return handle
 
 
-def normalize_email(email: str) -> str:
+def normalize_gmail(email: str) -> str:
+    """Normalize Gmail/Googlemail addresses for duplicate matching."""
     email = email.strip().lower()
     local, sep, domain = email.partition("@")
     if not sep:
@@ -142,7 +144,12 @@ def normalize_email(email: str) -> str:
     local = local.split("+", 1)[0]
     if domain in {"gmail.com", "googlemail.com"}:
         local = local.replace(".", "")
+        domain = "gmail.com"
     return f"{local}@{domain}"
+
+
+def normalize_email(email: str) -> str:
+    return normalize_gmail(email)
 
 
 class Database:
@@ -151,6 +158,9 @@ class Database:
         self.conn = sqlite3.connect(path)
         self.conn.row_factory = sqlite3.Row
         self.conn.executescript(SCHEMA)
+        columns = {r["name"] for r in self.conn.execute("PRAGMA table_info(creators)").fetchall()}
+        if "origin" not in columns:
+            self.conn.execute("ALTER TABLE creators ADD COLUMN origin TEXT NOT NULL DEFAULT 'search'")
         self.conn.commit()
 
     def close(self) -> None:
@@ -163,25 +173,25 @@ class Database:
         )
         self.conn.commit()
 
-    def upsert_creator(self, profile, raw_profile_path: str = "") -> int:
+    def upsert_creator(self, profile, raw_profile_path: str = "", origin: str = "search") -> int:
         h = normalize_handle(profile.handle)
         now = utc_now()
         self.conn.execute(
             """INSERT INTO creators
             (platform, handle, handle_normalized, nickname, bio, followers, following,
              likes, video_count, verified, is_private, profile_image_url, external_link,
-             first_discovered_at, last_fetched_at, raw_profile_path)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+             first_discovered_at, last_fetched_at, raw_profile_path, origin)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(platform, handle_normalized) DO UPDATE SET
               nickname=excluded.nickname, bio=excluded.bio, followers=excluded.followers,
               following=excluded.following, likes=excluded.likes, video_count=excluded.video_count,
               verified=excluded.verified, is_private=excluded.is_private,
               profile_image_url=excluded.profile_image_url, external_link=excluded.external_link,
-              last_fetched_at=excluded.last_fetched_at, raw_profile_path=excluded.raw_profile_path""",
+              last_fetched_at=excluded.last_fetched_at, raw_profile_path=excluded.raw_profile_path, origin=excluded.origin""",
             (profile.platform, profile.handle, h, profile.nickname, profile.bio,
              profile.followers, profile.following, profile.likes, profile.video_count,
              int(profile.verified), int(profile.is_private), profile.profile_image_url,
-             profile.external_link, now, now, raw_profile_path),
+             profile.external_link, now, now, raw_profile_path, origin if origin in {"search", "seed"} else "search"),
         )
         self.conn.commit()
         return int(self.conn.execute(
@@ -222,20 +232,25 @@ class Database:
 
     def is_previously_contacted(self, platform: str, handle: str, emails: list[str]) -> bool:
         nh = normalize_handle(handle)
-        rows = self.conn.execute(
+        normalized_emails = [normalize_email(e) for e in emails if e]
+        placeholders = ",".join("?" for _ in normalized_emails) or "NULL"
+        handle_args = (nh, nh)
+        if self.conn.execute(
             "SELECT 1 FROM outreach_history WHERE normalized_handle=? LIMIT 1", (nh,)
-        ).fetchall()
-        if rows:
+        ).fetchone() or self.conn.execute(
+            "SELECT 1 FROM suppression_list WHERE normalized_handle=? LIMIT 1", (nh,)
+        ).fetchone():
             return True
-        normalized_emails = [normalize_email(e) for e in emails]
-        if not normalized_emails:
-            return False
-        placeholders = ",".join("?" for _ in normalized_emails)
-        row = self.conn.execute(
-            f"SELECT 1 FROM outreach_history WHERE normalized_email IN ({placeholders}) LIMIT 1",
-            normalized_emails
-        ).fetchone()
-        return row is not None
+        if normalized_emails:
+            if self.conn.execute(
+                f"SELECT 1 FROM outreach_history WHERE normalized_email IN ({placeholders}) LIMIT 1", normalized_emails
+            ).fetchone():
+                return True
+            if self.conn.execute(
+                f"SELECT 1 FROM suppression_list WHERE normalized_email IN ({placeholders}) LIMIT 1", normalized_emails
+            ).fetchone():
+                return True
+        return False
 
     def insert_qualification(self, creator_id: int, q, classifier_version: str) -> None:
         s = q.scores

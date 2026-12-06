@@ -67,7 +67,7 @@ def run(handles_path: Path, bundles_dir: Path, collect_open_source: bool = False
             profile = normalize_profile(platform, handle, raw_profile)
             posts = [normalize_post(platform, p) for p in raw_posts]
 
-            creator_id = db.upsert_creator(profile, str(bundle))
+            creator_id = db.upsert_creator(profile, str(bundle), row.get("origin", "search"))
             db.insert_posts(creator_id, posts)
 
             contact_text = " ".join([
