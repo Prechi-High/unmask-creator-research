@@ -1,0 +1,43 @@
+name: Extract packaged source
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  extract:
+    if: github.actor != 'github-actions[bot]'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Extract v10 source
+        run: |
+          set -e
+          rm -rf .unmask_extract
+          mkdir .unmask_extract
+          unzip -q unmask_creator_research_opensource_ready_v10.zip -d .unmask_extract
+          cp -a .unmask_extract/unmask_creator_research/. ./
+          cp -a .unmask_extract/tests ./tests
+          cp -a .unmask_extract/src ./src
+          cp -a .unmask_extract/scripts ./scripts
+          cp -a .unmask_extract/inputs ./inputs
+          cp -a .unmask_extract/data ./data
+          cp -a .unmask_extract/logs ./logs
+          cp -a .unmask_extract/config.py ./config.py
+          cp -a .unmask_extract/main.py ./main.py
+          cp -a .unmask_extract/pytest.ini ./pytest.ini
+          cp -a .unmask_extract/requirements.txt ./requirements.txt
+          cp -a .unmask_extract/README.md ./README.md
+          rm -rf .unmask_extract unmask_creator_research_opensource_ready_v10.zip
+          rm -f .github/workflows/extract-source.yml
+      - name: Commit extracted source
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -m "Extract Unmask Creator Research v10 source" || exit 0
+          git push
