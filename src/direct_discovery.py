@@ -199,6 +199,12 @@ def _tiktok_search(query: str, limit: int = 20) -> list[dict[str, str]]:
                 continue
             break
     if last_error is not None:
+        message = str(last_error).lower()
+        if "detecting you're a bot" in message or "empty response" in message:
+            try:
+                return _tiktok_public_search(query, limit)
+            except Exception:
+                return []
         raise last_error
     return []
 
