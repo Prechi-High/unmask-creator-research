@@ -133,6 +133,41 @@ def _tiktok_search_once(query: str, limit: int, *, headless: bool, browser: str)
     return _run_async(run())
 
 
+def _tiktok_public_search(query: str, limit: int = 20) -> list[dict[str, str]]:
+    """Discover public TikTok profile links from TikTok's public search page.
+
+    This is a direct platform fallback only. It does not bypass CAPTCHA,
+    login, or any other access control.
+    """
+    from src.providers import _fetch_html
+
+    url = "https://www.tiktok.com/search/user?q=" + quote(query)
+    html, _, _, _ = _fetch_html(url)
+    handles: list[str] = []
+    seen: set[str] = set()
+    pattern = r"https?://(?:www\.)?tiktok\.com/@([A-Za-z0-9._-]+)"
+    for match in re.finditer(pattern, html):
+        handle = match.group(1)
+        key = handle.lower()
+        if key in seen:
+            continue
+        seen.add(key)
+        handles.append(handle)
+        if len(handles) >= limit:
+            break
+
+    return [
+        _profile_row(
+            "tiktok",
+            handle,
+            query,
+            f"https://www.tiktok.com/@{handle}",
+            discovery_method="tiktok_public_search",
+        )
+        for handle in handles
+    ]
+
+
 def _tiktok_search(query: str, limit: int = 20) -> list[dict[str, str]]:
     """Search TikTok with a small, legitimate configuration fallback ladder.
 
