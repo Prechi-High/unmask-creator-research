@@ -134,27 +134,50 @@ def _tiktok_search_once(query: str, limit: int, *, headless: bool, browser: str)
 
 
 def _tiktok_public_search(query: str, limit: int = 20) -> list[dict[str, str]]:
-    """Discover public TikTok profile links from TikTok's public search page.
+    """Discover public TikTok profiles with a normal browser session.
 
-    This is a direct platform fallback only. It does not bypass CAPTCHA,
-    login, or any other access control.
+    This is a direct public-platform fallback. It does not solve CAPTCHAs,
+    log in, use session cookies, rotate identities, or bypass access controls.
     """
-    from src.providers import _fetch_html
+    from playwright.sync_api import sync_playwright
 
     url = "https://www.tiktok.com/search/user?q=" + quote(query)
-    html, _, _, _ = _fetch_html(url)
     handles: list[str] = []
     seen: set[str] = set()
-    pattern = r"https?://(?:www\.)?tiktok\.com/@([A-Za-z0-9._-]+)"
-    for match in re.finditer(pattern, html):
-        handle = match.group(1)
-        key = handle.lower()
-        if key in seen:
-            continue
-        seen.add(key)
-        handles.append(handle)
-        if len(handles) >= limit:
-            break
+
+    try:
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch(headless=True)
+            page = browser.new_page(
+                viewport={"width": 1280, "height": 900},
+                locale="en-US",
+                user_agent=(
+                    "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
+                    "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+                ),
+            )
+            page.goto(url, wait_until="domcontentloaded", timeout=45000)
+            page.wait_for_timeout(5000)
+
+            for anchor in page.locator('a[href*="tiktok.com/@"]').all():
+                href = anchor.get_attribute("href") or ""
+                match = re.search(
+                    r"(?:https?://(?:www\.)?tiktok\.com)?/@([A-Za-z0-9._-]+)",
+                    href,
+                )
+                if not match:
+                    continue
+                handle = match.group(1)
+                key = handle.lower()
+                if key in seen:
+                    continue
+                seen.add(key)
+                handles.append(handle)
+                if len(handles) >= limit:
+                    break
+            browser.close()
+    except Exception:
+        return []
 
     return [
         _profile_row(
@@ -162,7 +185,7 @@ def _tiktok_public_search(query: str, limit: int = 20) -> list[dict[str, str]]:
             handle,
             query,
             f"https://www.tiktok.com/@{handle}",
-            discovery_method="tiktok_public_search",
+            discovery_method="tiktok_public_search_browser",
         )
         for handle in handles
     ]
