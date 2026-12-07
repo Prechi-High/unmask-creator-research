@@ -14,6 +14,7 @@ import asyncio
 import os
 import re
 import time
+from urllib.parse import quote
 from typing import Any
 
 DEFAULT_TIKTOK_QUERIES = [
